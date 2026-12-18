@@ -30,6 +30,7 @@
 | スクリプト | 概要 |
 | --- | --- |
 | [PlayerBoneConstraint](#playerboneconstraint) | プレイヤーの指定したボーンにオブジェクトを追従させる |
+| [PlayerBonePairConstraint](Packages/com.mecaota.restraint/Runtime/PlayerBonePairConstraint/readme.md) | 2本のボーンの間にオブジェクトの位置・向き・長さと太さを合わせる |
 | [PlayerRestraintConstraint](#playerrestraintconstraint) | プレイヤーをオブジェクトの位置に拘束する |
 | [MovePositionByContact](#movepositionbycontact) | 接触したプレイヤーを最寄りのボーンごとConstraintに割り当てる |
 | [ObjectPullPush](#objectpullpush) | オブジェクトを引き寄せる / 押し出す |
