@@ -3,11 +3,8 @@ using UnityEngine;
 using VRC.SDKBase;
 
 /// <summary>
-/// 接触(トリガー/コリジョン/パーティクル)したプレイヤーの、このオブジェクトに最も近いボーンへ
-/// 空いている RestraintCore を装着する。
-///
-/// 接触イベントは各クライアントで発火するが、装着の書き込みは接触した本人のクライアントだけが行い
-/// (player.isLocal)、Core の同期で全員に反映する。
+/// 接触（トリガー／コリジョン／パーティクル）したローカルプレイヤーの最寄りボーンへ、空いている RestraintCore を装着する。
+/// 接触イベントは各クライアントで発火するが、装着処理は本人クライアントのみが実行し Core の同期で共有する。
 /// </summary>
 [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
 public class MovePositionByContact : UdonSharpBehaviour
@@ -45,7 +42,7 @@ public class MovePositionByContact : UdonSharpBehaviour
     private void HandlePlayerContact(VRCPlayerApi player)
     {
         if (player == null || !player.IsValid()) { return; }
-        if (!player.isLocal) { return; } // 書き込みは本人のクライアントだけ(同期で全員に反映)
+        if (!player.isLocal) { return; } // 装着書き込みは本人のクライアントのみ（同期で全員に反映）
         if (cores == null) { return; }
 
         HumanBodyBones bone = RestraintCore.FindClosestBone(player, transform.position);

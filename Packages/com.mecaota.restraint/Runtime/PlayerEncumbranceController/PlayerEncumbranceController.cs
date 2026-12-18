@@ -4,43 +4,21 @@ using VRC.SDKBase;
 using VRC.Udon.Common;
 
 /// <summary>
-/// ローカルプレイヤーの移動速度・ジャンプ・重力を複数のギミックから重ねて絞り、動きにくさ(0〜255)も持つ部品。置いた場所で役割が 2 つに分かれる。
-/// ・まとめ役: ローカルプレイヤーの PlayerObject の複製(PlayerObject のテンプレートの根に置く)。Resolve でそこから取る。
-///   各ギミックは自分を holder として Hold / Release するだけで、元の値の保存と復元はまとめ役が受け持つ。
-///   ・最初の Hold で、その時点の歩く/走る/横移動/ジャンプ/重力を「元の値」として保存する。
-///   ・複数のギミックが同時に掛けたときは、項目ごとに一番強い制限(最小値)を使う。掛けた順に依存しない。
-///   ・最後の Release で元の値に戻す。ただし、まとめ役が入れた値のままの項目だけ戻す(別のシステムが途中で変えた値は残す)。
-///     ReleaseAndRestore は無条件で戻す(移動の制御をほかの仕組みに引き渡すときなど)。
-///   ・ローカルプレイヤーがリスポーンしたら、全部の制限を外して元に戻し、動きにくさも 0 にする。
-/// ・窓口(それ以外の場所に置いたもの): 速度のイベントを受け、自分を holder としてまとめ役に Hold する。
-///   窓口の Hold / Release なども、そのまままとめ役に渡す。まとめ役が見つかるまでは 1 秒ごとに掛け直す。
-/// 速度のイベント(どれも引数なしなので SendCustomEvent で呼べる。値はインスペクタで、またはスクリプトから先に入れておく):
-/// ・SetSpeed: setRatio にする / AddSpeed・SubtractSpeed: stepRatio だけ増やす・減らす / ResetSpeed: defaultRatio に戻す。
-///   倍率は「元の速度の何倍か」。1 = 元の速度、0.5 = 半分、0 = 移動できない。1 のときは Release する。
-/// ・増減は範囲(minRatio〜maxRatio)の外に出た分も覚えておき、掛けるときだけ範囲に収める。
-///   SubtractSpeed と AddSpeed を対で呼べば、何回重なっても必ず元に戻る(対で送る送り手がいくつあっても、窓口は 1 つで済む)。
-/// ・core を設定して Core の receivers に入れると、Core に自分が装着されたら SetSpeed、外れたら ResetSpeed する(他人の装着では動かない)。
-/// ・リスポーンでは倍率を変えない(まとめ役がリスポーンで外した分は、次のフレームで掛け直す)。
-/// 動きにくさ(まとめ役だけが持つ):
-/// ・_Add(int) で増減(負なら減らす。値が変わらなくても掛け直すので、immobileAt を変えた後は _Add(0))、_Reset() で 0。
-///   値と immobileAt は本人の端末でだけ書き、Manual 同期で全端末へ送る(0.2 秒分まとめて送る)。
-/// ・値が immobileAt より小さい間は倍率を「1 − 値 ÷ immobileAt」以下に、immobileAt 以上で移動もジャンプもできない。
-/// ・もがくと 1 回ごとに recoverAmount だけ減る。VR は手の速い反転、デスクトップは移動キーを新しく倒した時。時間では減らない。
-/// ・animator を設定すると、全端末で値が変わるたびに float の Amount に 値 ÷ 255 を、bool の Immobile に「値 ≥ immobileAt」を入れる。
-/// ・_Lock() で、値に関係なくリスポーンか _Reset() まで移動もジャンプもできなくする(その間はもがいても値が減らない。Animator は変わらず、同期もしない。窓口から呼んでもまとめ役へ渡す)。
-/// 速度はローカル専用。送り手は自分のクライアントで、自分に関係するときだけ送ること。
+/// ローカルプレイヤーの移動速度・ジャンプ・重力の制限を複数ギミックから重ね掛けし、動きにくさ（0〜255）も管理する。
+/// PlayerObject ルートに置かれた複製がまとめ役（元の値の保存・復元と動きにくさ同期）、その他が窓口（SendCustomEvent 入口）となる。
+/// Hold で項目ごとの最小制限を適用し、最後の Release で元の値へ復元する（詳細は Runtime/PlayerEncumbranceController/readme.md）。
 /// </summary>
 [UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]
 public class PlayerEncumbranceController : UdonSharpBehaviour
 {
-    // Hold の項目をそのままにする値。
+    // Hold で該当項目を変更しないことを示すセンチネル値
     public const float Free = -1f;
     public const int MaxHolders = 16;
     private const string AmountParameter = "Amount";
     private const string ImmobileParameter = "Immobile";
     private const int MaxAmount = 255;
     private const float SyncDelay = .2f;
-    // VR のもがき: 数える手の速さ(m/s、目の高さ 1.6 m 換算)と、同じ手で数える間隔の下限(秒)
+    // VR もがき判定: 目線の高さ 1.6m 換算での手のしきい値速度 (m/s) と同一手での最小判定間隔 (秒)
     private const float ShakeSpeed = 1.2f;
     private const float MinStrokeGap = .06f;
 
@@ -82,10 +60,10 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
     public Animator animator;
 
     [UdonSynced] private int amount;
-    // 同期しない(本人の端末の速度にしか効かないため)
+    // 本人クライアントの移動速度にのみ効くため同期対象外
     private bool locked;
 
-    // 最後の 1 件はまとめ役自身(this)の枠
+    // 末尾の +1 枠はまとめ役自身（動きにくさ・_Lock 用）の専用スロット
     private UdonSharpBehaviour[] holders = new UdonSharpBehaviour[MaxHolders + 1];
     private float[] moves = new float[MaxHolders + 1], jumps = new float[MaxHolders + 1], gravities = new float[MaxHolders + 1];
     private int count;
@@ -103,9 +81,9 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
     private Vector3[] lastHand = new Vector3[2];
     private Vector3[] lastFast = new Vector3[2];
     private float[] lastStrokeAt = new float[2];
-    private int[] keySign = new int[2]; // 移動の軸ごとに倒している向き(-1 / 0 / 1)
+    private int[] keySign = new int[2]; // 軸ごとの移動入力符号（-1 / 0 / 1）
 
-    // ローカルプレイヤーの PlayerObject の複製からまとめ役を取る。まだ複製が無ければ null。
+    // ローカルプレイヤーの PlayerObject 複製からまとめ役を取得（未複製時は null）
     public static PlayerEncumbranceController Resolve(PlayerEncumbranceController cached)
     {
         if (cached != null) return cached;
@@ -122,7 +100,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         return null;
     }
 
-    // 有効になったら、倍率と(本人のまとめ役なら)動きにくさで掛け直す
+    // 有効化時に倍率と（まとめ役なら）動きにくさを再適用
     private void OnEnable()
     {
         if (!started) { started = true; ratio = defaultRatio; }
@@ -130,7 +108,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         ResyncCore();
     }
 
-    // 無効の間はイベントが届かないので、自分の分の制限を外しておく(倍率と値は覚えておき、有効に戻ったら掛け直す)
+    // 無効中はイベントを受信できないため、自身の制限枠だけ外して倍率と動きにくさは保持
     private void OnDisable()
     {
         retryPending = false;
@@ -138,8 +116,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         if (hub != null) hub.Release(this);
     }
 
-    // holder がローカルプレイヤーを絞る。move: 歩く/走る/横移動を元の何倍にするか、jump: ジャンプを元の何倍にするか、
-    // gravity: 重力の値そのもの。Free はその項目に触らない。同じ値で毎フレーム呼んでもよい(別のシステムに上書きされていたら掛け直す)。
+    // move/jump は倍率、gravity は絶対値（Free で無変更）。外部上書きの検出を兼ねて毎フレーム呼び出し可
     public void Hold(UdonSharpBehaviour holder, float move, float jump, float gravity)
     {
         if (!IsHub()) { if (hub != null) hub.Hold(holder, move, jump, gravity); return; }
@@ -157,14 +134,14 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         Apply(false);
     }
 
-    // holder の制限を外す。最後の一つなら、まとめ役が入れた値のままの項目だけ元に戻す。
+    // holder の制限を解除。最後の 1 件なら本コンポーネント設定値のままの項目のみ復元
     public void Release(UdonSharpBehaviour holder)
     {
         if (IsHub()) Remove(holder, false);
         else if (hub != null) hub.Release(holder);
     }
 
-    // holder の制限を外し、最後の一つなら別のシステムが変えた値も含めて元に戻す(元の重力がほぼ0なら fallbackGravity)。
+    // holder の制限を解除。最後の 1 件なら外部変更分も含め強制復元（元の重力が 0.01 未満なら fallbackGravity）
     public void ReleaseAndRestore(UdonSharpBehaviour holder)
     {
         if (IsHub()) Remove(holder, true);
@@ -177,7 +154,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         return IndexOf(holder) >= 0;
     }
 
-    // 制限を掛ける前の、プレイヤー本来の値(誰も掛けていなければ今の値)。
+    // 制限前のプレイヤー本来の値（未制限時は現在値）
     public float BaseRun()
     {
         if (!IsHub() && hub != null) return hub.BaseRun();
@@ -190,7 +167,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         return count > 0 ? baseWalk : (Ready() ? local.GetWalkSpeed() : 0f);
     }
 
-    // 元の重力(ほぼ0、つまり飛行中に掛けられていたなら fallbackGravity)。
+    // 元の重力（0.01 未満＝飛行中などは fallbackGravity を返す）
     public float BaseGravity()
     {
         if (!IsHub() && hub != null) return hub.BaseGravity();
@@ -198,42 +175,40 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         return g < .01f ? fallbackGravity : g;
     }
 
-    // いま頼まれている移動の倍率(Hold の move のうち Free を除いた最小値)。誰も掛けていなければ 1。
-    // 返すのは頼まれた値で、別のシステムが上書きした実際の速度ではない。重力は扱わない。
+    // 現在要求中の移動倍率（Free を除く最小値、未制限時は 1。外部上書き後の実速度ではない）
     public float HeldMove()
     {
         if (!IsHub() && hub != null) return hub.HeldMove();
         return HeldRatio(moves, count);
     }
 
-    // いま頼まれているジャンプの倍率(Hold の jump のうち Free を除いた最小値)。誰も掛けていなければ 1。
-    // HeldMove と同じく、頼まれた値であって実際の値ではない。
+    // 現在要求中のジャンプ倍率（Free を除く最小値、未制限時は 1。外部上書き後の実速度ではない）
     public float HeldJump()
     {
         if (!IsHub() && hub != null) return hub.HeldJump();
         return HeldRatio(jumps, count);
     }
 
-    // setRatio にする(SendCustomEvent 可)
+    // setRatio を適用（SendCustomEvent 可）
     public void SetSpeed() { ratio = setRatio; ApplySpeed(); }
 
-    // stepRatio だけ増やす(SendCustomEvent 可)
+    // stepRatio 分だけ加算（SendCustomEvent 可）
     public void AddSpeed() { ratio += stepRatio; ApplySpeed(); }
 
-    // stepRatio だけ減らす(SendCustomEvent 可)
+    // stepRatio 分だけ減算（SendCustomEvent 可）
     public void SubtractSpeed() { ratio -= stepRatio; ApplySpeed(); }
 
-    // defaultRatio に戻す(SendCustomEvent 可)。増減で覚えていた分も捨てる
+    // defaultRatio へ復帰し範囲外蓄積を破棄（SendCustomEvent 可）
     public void ResetSpeed() { ratio = defaultRatio; ApplySpeed(); }
 
-    // いま掛けている倍率(範囲に収めた後の値。動きにくさは含まない)
+    // 範囲クランプ後の現在倍率（動きにくさは含まない）
     public float GetRatio() { return Mathf.Clamp(ratio, minRatio, maxRatio); }
 
     public void OnBoneAttach() { ResyncCore(); }
 
     public void OnBoneDetach() { ResyncCore(); }
 
-    // 動きにくさを delta だけ増やす(負なら減らす)。本人のまとめ役で、有効なときだけ効く。
+    // 動きにくさを delta 分増減（本人のまとめ役かつ有効時のみ動作。delta == 0 でも Animator 更新と同期予約を行う）
     public void _Add(int delta)
     {
         if (!IsHub() || !enabled || !gameObject.activeInHierarchy) return;
@@ -247,7 +222,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         ApplySpeed();
     }
 
-    // リスポーンか _Reset まで、動きにくさと関係なく動けなくする(SendCustomEvent 可。窓口ならまとめ役へ渡す)
+    // リスポーンまたは _Reset まで動きにくさに関わらず移動・ジャンプを停止（窓口からもまとめ役へ転送）
     public void _Lock()
     {
         if (!IsHub()) { if (hub != null) hub._Lock(); return; }
@@ -255,7 +230,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         ApplySpeed();
     }
 
-    // 動きにくさを 0 にし、_Lock も外す(SendCustomEvent 可)
+    // 動きにくさを 0 にし _Lock を解除（無効時は _Lock 解除のみ反映し amount は戻らない）
     public void _Reset() { locked = false; _Add(-MaxAmount); }
 
     public override void OnDeserialization() { ApplyAnimator(); }
@@ -263,7 +238,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
     public override void OnPlayerRespawn(VRCPlayerApi player)
     {
         if (!Utilities.IsValid(player) || !player.isLocal) return;
-        // まとめ役は全部外す(holder がいるのはまとめ役だけ)
+        // まとめ役側の全ホルダーを解除
         if (count > 0)
         {
             for (int i = 0; i < count; i++) holders[i] = null;
@@ -271,7 +246,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
             Apply(false);
         }
         _Reset();
-        // どの OnPlayerRespawn が先に走るか決まらないので、自分の倍率は次のフレームで掛け直す
+        // OnPlayerRespawn の発火順が不定のため、次フレームで現在の倍率を再適用
         SendCustomEventDelayedFrames(nameof(_ReapplySpeed), 1);
     }
 
@@ -280,19 +255,19 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
     private void Update()
     {
         if (syncAt >= 0f && Time.time >= syncAt) { syncAt = -1f; RequestSerialization(); }
-        // もがきは本人のまとめ役の VR だけで測る(デスクトップは移動キーで数える)
+        // VR のもがき判定のみ Update で計測（デスクトップは移動キー入力イベントで計測）
         if (locked || !IsHub() || !Ready() || !local.IsUserInVR() || recoverAmount == 0) { tracking = false; return; }
         Struggle();
     }
 
-    // まとめ役なら true。窓口なら hub にまとめ役が入る(まだ見つからなければ null)
+    // 自身がまとめ役なら true。窓口なら hub にまとめ役を解決（未複製時は null）
     private bool IsHub()
     {
         hub = Resolve(hub);
         return hub == this;
     }
 
-    // 倍率と、まとめ役なら動きにくさから、自分の分の制限を掛ける。無効の間は掛けない(有効に戻ったら OnEnable で掛ける)
+    // 倍率と（まとめ役なら）動きにくさを制限として適用。無効時はスキップ（OnEnable で再適用）
     private void ApplySpeed()
     {
         if (!enabled || !gameObject.activeInHierarchy) return;
@@ -304,7 +279,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         else if (value > 0) move = Mathf.Min(move, 1f - (float)value / at);
         if (jump == Free && Mathf.Abs(move - 1f) < .0001f) { Release(this); return; }
         Hold(this, Mathf.Max(move, 0f), jump, Free);
-        // まとめ役(ローカルプレイヤーの PlayerObject の複製)がまだ無いときは、見つかるまで 1 秒ごとに掛け直す
+        // PlayerObject 未複製の間は 1 秒間隔でまとめ役取得と再適用を試行
         if (hub == null && !retryPending)
         {
             retryPending = true;
@@ -318,7 +293,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         ApplySpeed();
     }
 
-    // Core に自分が装着されたら SetSpeed、外れたら ResetSpeed(変わったときだけ)
+    // Core に自分が装着されたら SetSpeed、外れたら ResetSpeed（状態変化時のみ）
     private void ResyncCore()
     {
         VRCPlayerApi player = Networking.LocalPlayer;
@@ -367,8 +342,8 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
 
     private static bool Same(float current, float applied) { return Mathf.Abs(current - applied) < .001f; }
 
-    // values の先頭 count 件から、Free(負の値)を除いた最小値(一番強い制限)を返す。全部 Free か 0 件なら Free。
-    // Apply と HeldMove / HeldJump が同じ計算を使うために切り出した純粋関数。
+    // values の先頭 count 件から Free（負値）を除く最小値を返す。全件 Free または 0 件なら Free。
+    // Apply と HeldMove / HeldJump が同一ロジックを共有するための pure static 関数。
     public static float StrongestHold(float[] values, int count)
     {
         float result = Free;
@@ -381,7 +356,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         return result;
     }
 
-    // StrongestHold と同じだが、誰も掛けていない(全部 Free か 0 件)なら 1(元のまま)を返す。
+    // StrongestHold と同様だが、未制限時（全件 Free または 0 件）は 1f を返す
     public static float HeldRatio(float[] values, int count)
     {
         float held = StrongestHold(values, count);
@@ -395,8 +370,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
             || (gravitySet && !Same(local.GetGravityStrength(), appliedGravity));
     }
 
-    // Each item takes the strongest hold on it; an item nobody holds any more goes back to the base value (only if it is
-    // still what this controller put there, unless force).
+    // 各項目に最も強い制限（最小値）を適用。制限が消えた項目は、このコンポーネントが設定した値のままの場合（または force 時）のみ元の値へ戻す
     private void Apply(bool force)
     {
         float move = StrongestHold(moves, count), jump = StrongestHold(jumps, count), gravity = StrongestHold(gravities, count);
@@ -422,18 +396,18 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         if (gravity >= 0f) { appliedGravity = gravity; local.SetGravityStrength(appliedGravity); gravitySet = true; }
         else if (gravitySet)
         {
-            // Zero gravity at the first hold is a flight; never hand back a permanent hover.
+            // 初回 Hold 時に重力が 0.01 未満（飛行中）だった場合、解除後も無重力が残らないよう fallbackGravity へ戻す
             if (force || Same(local.GetGravityStrength(), appliedGravity)) local.SetGravityStrength(baseGravity < .01f ? fallbackGravity : baseGravity);
             gravitySet = false;
         }
     }
 
-    // ---- VR: 手の速い反転を 1 回と数える ----
+    // VR もがき計測: 手の素早い反転を 1 回としてカウント
     private void Struggle()
     {
         float dt = Time.deltaTime;
         if (dt <= 0f) return;
-        // プレイスペースの座標で測るので、移動・旋回・運ばれることでは数えない
+        // プレイスペース基準で計測し、移動・旋回・運搬による誤検知を防止
         VRCPlayerApi.TrackingData origin = local.GetTrackingData(VRCPlayerApi.TrackingDataType.Origin);
         Quaternion toSpace = Quaternion.Inverse(origin.rotation);
         float scale = 1.6f / Mathf.Max(local.GetAvatarEyeHeightAsMeters(), .1f);
@@ -446,11 +420,11 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
             {
                 Vector3 v = (p - lastHand[h]) / dt;
                 float speed = v.magnitude;
-                if (speed > 20f) lastFast[h] = Vector3.zero; // トラッキングの飛び。振りではない
+                if (speed > 20f) lastFast[h] = Vector3.zero; // トラッキング飛びを除外
                 else if (speed >= ShakeSpeed)
                 {
                     Vector3 dir = v / speed;
-                    // 直前の速い動きと逆向きになった最初の速いフレームで数える
+                    // 直前の速い移動方向と逆転した最初のフレームでカウント
                     if (lastFast[h] != Vector3.zero && Vector3.Dot(dir, lastFast[h]) < -.3f && Time.time - lastStrokeAt[h] >= MinStrokeGap)
                     {
                         lastStrokeAt[h] = Time.time;
@@ -464,11 +438,11 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         tracking = true;
     }
 
-    // ---- デスクトップ: 移動の軸を新しく倒した時を 1 回と数える ----
+    // デスクトップもがき計測: 移動軸の新規倒し込みを 1 回としてカウント
     public override void InputMoveHorizontal(float value, UdonInputEventArgs args) { MoveKey(0, value); }
     public override void InputMoveVertical(float value, UdonInputEventArgs args) { MoveKey(1, value); }
 
-    // 0.3〜0.5 の間は前の向きを保つので、半端に倒したスティックでは数え続けない
+    // 0.3〜0.5 間にヒステリシスを設け、半端なスティック入力での連続カウントを防止
     private void MoveKey(int axis, float value)
     {
         int sign = value >= .5f ? 1 : value <= -.5f ? -1 : Mathf.Abs(value) < .3f ? 0 : keySign[axis];
