@@ -7,6 +7,7 @@
 RestraintCore (Runtime/Core)      … 基幹。装着状態(プレイヤー/ボーン/オフセット)を同期し、装着/解除イベントを飛ばす。
                                     ボーンを読む static ヘルパ(無いボーンは親へさかのぼる)も持つ
 ├ PlayerBoneConstraint            … Core のイベントを受けてオブジェクトをボーンに追従させる追従器
+├ PlayerBonePairConstraint        … 2 本のボーンの間にオブジェクトの位置・向き・長さと太さを合わせる追従器
 ├ PlayerRestraintConstraint       … Core の対象が自分のとき、自分をオブジェクト位置へ拘束する(SetVelocity)
 ├ StickyLine                      … 糸の描画(core を設定すると装着中だけ描く)
 ├ MovePositionByContact           … 接触したプレイヤーの最寄りボーンへ空き Core を装着する
@@ -47,6 +48,7 @@ FukuroUdon は必須ではありません。装着のトリガーは `ActiveRela
 
 ## 次の版の変更点(未リリース)
 
+- `PlayerBonePairConstraint` を新設(`Runtime/PlayerBonePairConstraint`)。`PlayerBoneConstraint` を継承し、2 本のボーンの間にオブジェクトの位置・向き・長さと太さを合わせる追従器。アバターに無いボーンは親へさかのぼって取る
 - `PlayerEncumbranceController` に `_Lock()` を追加した。動きにくさの値に関係なくリスポーンか `_Reset()` まで移動とジャンプを止め、その間はもがきを数えない(同期せず、`animator` の `Amount` / `Immobile` も変わらない。窓口から呼んでもまとめ役へ渡す)
 
 ## 0.8.0 の変更点
