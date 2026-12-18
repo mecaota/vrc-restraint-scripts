@@ -38,9 +38,9 @@ public class PlayerBonePairConstraint : PlayerBoneConstraint
 
         Vector3 delta = to - from;
         float length = delta.magnitude;
-        if (length < 1e-4f) { poseMissed = true; return; }
 
-        Vector3 dir = delta / length;
+        // 始点と終点が同じボーン等で長さ 0 でも始点に追従させるため、早期 return せず上向きを代用する
+        Vector3 dir = length < 1e-4f ? fromRot * Vector3.up : delta / length;
         Vector3 hint = fromRot * Vector3.forward;
         if (Mathf.Abs(Vector3.Dot(dir, hint)) > 0.95f)
         {
