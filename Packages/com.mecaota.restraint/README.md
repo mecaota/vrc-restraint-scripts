@@ -48,8 +48,11 @@ FukuroUdon は必須ではありません。装着のトリガーは `ActiveRela
 
 ## 次の版の変更点(未リリース)
 
+## 0.9.0 の変更点
+
 - `PlayerBonePairConstraint` を新設(`Runtime/PlayerBonePairConstraint`)。`PlayerBoneConstraint` を継承し、2 本のボーンの間にオブジェクトの位置・向き・長さと太さを合わせる追従器。アバターに無いボーンは親へさかのぼって取る
 - `PlayerEncumbranceController` に `_Lock()` を追加した。動きにくさの値に関係なくリスポーンか `_Reset()` まで移動とジャンプを止め、その間はもがきを数えない(同期せず、`animator` の `Amount` / `Immobile` も変わらない。窓口から呼んでもまとめ役へ渡す)
+- `PlayerEncumbranceController` の holder の枠が 16 件埋まっていると、動きにくさで止まらなかったのを直した
 
 ## 0.8.0 の変更点
 
