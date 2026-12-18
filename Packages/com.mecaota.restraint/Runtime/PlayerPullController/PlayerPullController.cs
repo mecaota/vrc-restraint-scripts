@@ -5,20 +5,9 @@ using VRC.SDK3.Rendering;
 using VRC.Udon.Common;
 
 /// <summary>
-/// RestraintCore に装着された(捕まった)ローカルプレイヤーを pullAnchor へ引き寄せる。
-/// プレイヤーが移動操作するとその入力量に応じて引き寄せ速度が下がり、入力方向へ自分でも
-/// 移動できる（値調整で「遅いが移動できる」と「移動不可・速度が下がるだけ」を切り替え可能）。
-///
-/// 設計の要点（設計レビュー準拠）:
-/// ・SetVelocity はローカルプレイヤーにしか効かないので、各クライアントで自分1体だけ駆動する。
-///   他人が引かれる様子は各自のクライアントが駆動し、標準の位置同期で見える（同期は不要 = SyncMode None）
-/// ・捕縛判定は監視する Core(cocoons: RestraintCore)を毎フレーム見て「自分の playerId が入っているか」で導出。
-///   退出/リセット/Respawn で Core が Detach して空くと引き寄せも自動で止まる（解除配線ゼロ）
-/// ・引き寄せは一定速度(pullSpeed)方式。誤差/dt 方式だと遠距離で巨大速度になり VR 酔い/ワープになる
-/// ・Y 速度は GetVelocity().y で保存して重力/ジャンプを温存。水平だけ差し替える
-/// ・ほかの拘束(PlayerRestraintConstraint など)も SetVelocity を使うので、exclusiveCores に入っている間は引き寄せを止める（相互排他）
-///
-/// 入力取得は InputFlyingSystem(fukuroudon) と同じ流儀。VR=GetRotation / Desktop=ScreenCamera.Rotation。
+/// cocoons の RestraintCore に装着されたローカルプレイヤーを pullAnchor へ水平に一定速度で引き寄せる。
+/// 移動入力に応じて引き寄せ速度を減衰させ、自己移動（moveAllow）も合成できる。
+/// SetVelocity の競合を防ぐため exclusiveCores 装着中は停止し、Y 軸速度（重力・ジャンプ）は温存する。
 /// </summary>
 [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
 public class PlayerPullController : UdonSharpBehaviour
@@ -74,9 +63,9 @@ public class PlayerPullController : UdonSharpBehaviour
 
     private VRCPlayerApi _local;
     private VRCCameraSettings _camera;
-    private float _h, _v;      // 移動入力（-1..1、変化時イベントでキャッシュ）
-    private float _ramp;       // 立ち上がり係数
-    private Vector3 _applied;  // 前フレームに与えた速度（加速度制限用）
+    private float _h, _v;      // 移動入力（-1..1、イベント更新）
+    private float _ramp;       // 立ち上がり係数（0..1）
+    private Vector3 _applied;  // 前フレーム適用速度（加速度制限用）
     private bool _driving;
 
     void Start()
@@ -100,31 +89,27 @@ public class PlayerPullController : UdonSharpBehaviour
         if (_local == null || !_local.IsValid()) { return; }
         int myId = _local.playerId;
 
-        // 捕まったら hideOnPull をオフにする。オンには戻さない
-        // （オン/オフをほかの仕組みが制御していることがあるので、そちらを壊さない）
+        // 捕獲時に hideOnPull を非アクティブ化（他システムの表示制御を壊さないよう自動復帰はしない）
         bool captured = IsHeldBy(cocoons, channel, myId);
         if (hideOnPull != null && captured && hideOnPull.activeSelf) { hideOnPull.SetActive(false); }
 
-        // ほかの拘束中なら引き寄せを止める（SetVelocity競合の回避）
+        // 他拘束との SetVelocity 競合を回避
         if (IsHeldBy(exclusiveCores, exclusiveChannel, myId)) { _driving = false; _ramp = 0f; return; }
 
-        // 監視する Core に自分が入っているか（捕縛判定）
         if (!captured) { _driving = false; _ramp = 0f; return; }
         if (pullAnchor == null) { return; }
 
-        // 引き寄せ方向（水平）
         Vector3 pos = _local.GetPosition();
         Vector3 to = pullAnchor.position - pos;
         to.y = 0f;
         float dist = to.magnitude;
-        // 到達したら駆動停止（通常操作に復帰。Core の拘束は残る）
+        // 到達時は駆動のみ停止（Core の拘束状態は維持）
         if (dist <= arriveDistance) { _driving = false; _ramp = 0f; return; }
         Vector3 pullDir = to / dist;
 
-        // 立ち上がりランプ
         _ramp = Mathf.MoveTowards(_ramp, 1f, Time.deltaTime / Mathf.Max(rampUpTime, 0.01f));
 
-        // 入力ベクトルをワールド水平方向へ
+        // 入力ベクトルをワールド水平方向へ変換（VR はプレイヤー向き、デスクトップはカメラ向き基準）
         float inputMag = Mathf.Clamp01(new Vector2(_h, _v).magnitude);
         Quaternion rot = _local.IsUserInVR() ? _local.GetRotation()
             : (_camera != null ? _camera.Rotation : _local.GetRotation());
@@ -132,20 +117,19 @@ public class PlayerPullController : UdonSharpBehaviour
         inputWorld.y = 0f;
         inputWorld = (inputWorld.sqrMagnitude > 1e-4f) ? inputWorld.normalized : Vector3.zero;
 
-        // 引き寄せ成分（入力量で減衰、minPullSpeedで下限）
+        // 入力量に応じて引き寄せ速度を減衰（下限 minPullSpeed）
         float resist = Mathf.Clamp01(resistanceStrength * inputMag);
         float effPull = Mathf.Lerp(pullSpeed, minPullSpeed, resist) * _ramp;
         Vector3 pullVel = pullDir * effPull;
 
-        // 自己移動成分
         float ms = (moveSpeed > 0f) ? moveSpeed : _local.GetWalkSpeed();
         Vector3 moveVel = inputWorld * (ms * moveAllow * inputMag);
 
-        // 合成（水平）。Yは重力/ジャンプを保存
+        // 水平成分のみ合成し、Y 速度は重力・ジャンプを維持するためそのまま残す
         Vector3 horiz = pullVel + moveVel;
         float keptY = _local.GetVelocity().y;
 
-        // 加速度制限で急変を抑える。駆動の始めは今の速度から寄せる(走っている人を捕まえたときも急に止めない)
+        // 走っている最中の捕獲でも急停止しないよう、駆動開始時の現在速度から加速度制限で補間
         if (!_driving) { _applied = _local.GetVelocity(); _driving = true; }
         Vector3 desired = new Vector3(horiz.x, keptY, horiz.z);
         _applied = Vector3.MoveTowards(_applied, desired, maxAccel * Time.deltaTime);
@@ -153,7 +137,7 @@ public class PlayerPullController : UdonSharpBehaviour
         _local.SetVelocity(_applied);
     }
 
-    // cores のどれかが playerId を装着しているか(targetPlayerId は同期状態のミラー)
+    // 指定配列のいずれかの Core に、指定 channel で playerId が装着されているか判定（targetPlayerId は同期状態のミラー）
     private bool IsHeldBy(RestraintCore[] cores, int filterChannel, int playerId)
     {
         if (cores == null) { return false; }

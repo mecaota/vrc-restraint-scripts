@@ -2,10 +2,10 @@ using NUnit.Framework;
 using UnityEngine;
 
 // RestraintCore.ParentBone と PlayerEncumbranceController.StrongestHold / HeldRatio の EditMode テスト。
-// どちらも Udon を通さない純粋な static 関数なので、エディタの C# としてそのまま呼べる。
+// Udon 非依存の pure static 関数のため、エディタの通常 C# としてそのまま実行可能。
 public class ParentBoneTests
 {
-    // TryGetBonePoseOrParent は bone 自身を含めて最大 12 個のボーンを試す。親をたどる回数は 11 回まで
+    // TryGetBonePoseOrParent は安全上限 12 回（自身を含め最大 12 ボーン、親の探索は最大 11 回。最深部の指先でも親 10 回＝11 ボーンで Hips に到達）
     private const int MaxParentSteps = 11;
 
     private static int[] ChainToHips(HumanBodyBones bone, out bool reachedHips)
@@ -57,7 +57,7 @@ public class ParentBoneTests
         Assert.AreEqual(HumanBodyBones.Hips, RestraintCore.ParentBone(HumanBodyBones.Hips));
     }
 
-    // 親が Hips になるのは Spine と左右の UpperLeg だけ。それ以外が Hips を返したら switch の書き漏れ
+    // Hips を直接の親に持つのは Spine と左右 UpperLeg のみ。他ボーンが Hips を返せば switch 定義漏れ
     [Test]
     public void OnlyDirectChildrenOfHipsReturnHips()
     {
@@ -138,7 +138,7 @@ public class EncumbranceControllerHeldTests
         Assert.AreEqual(0f, PlayerEncumbranceController.HeldRatio(values, values.Length));
     }
 
-    // Apply と同じく、負の値はどれも Free として扱う
+    // Apply と同様、負値はすべて Free として扱う
     [Test]
     public void AnyNegativeIsFree()
     {
@@ -146,7 +146,7 @@ public class EncumbranceControllerHeldTests
         Assert.AreEqual(.7f, PlayerEncumbranceController.HeldRatio(values, values.Length));
     }
 
-    // 配列は MaxHolders 件あり、count より後ろは見ない
+    // 配列長 MaxHolders のうち count 以降は無視する
     [Test]
     public void IgnoresEntriesAfterCount()
     {

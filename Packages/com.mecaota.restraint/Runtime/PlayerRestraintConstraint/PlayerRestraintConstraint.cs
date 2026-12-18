@@ -3,14 +3,9 @@ using UnityEngine;
 using VRC.SDKBase;
 
 /// <summary>
-/// RestraintCore に装着されたプレイヤーが「自分」のとき、自分をこの GameObject の位置へ拘束する
-/// (PlayerBoneConstraint の逆: オブジェクトではなくプレイヤーを動かす)。
-///
-/// SetVelocity はローカルプレイヤーにしか効かないため、Core の装着イベントを受けても
-/// 対象が自分のクライアントでだけ動作する。他人が拘束される様子は VRChat 標準の位置同期で見える。
-/// 装着直後の 1 フレームは(snapToPlayerOnAttach=ON なら)オブジェクト側を対象ボーンへ合わせ、
-/// 以降は毎フレーム「オブジェクト位置(+オフセット) − ボーン位置」の差を速度に変換して与える。
-/// 解除は Core が担う(Respawn/退室/Detach)。
+/// RestraintCore に装着されたプレイヤーがローカルプレイヤー（自分）のとき、SetVelocity で自分をこの位置へ拘束する。
+/// 処理は本人クライアントのみで動作し、他者には VRChat 標準の位置同期で共有される。
+/// 解除（Respawn / 退室 / Detach）は Core 側が担う。
 /// </summary>
 [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
 public class PlayerRestraintConstraint : UdonSharpBehaviour
@@ -50,16 +45,16 @@ public class PlayerRestraintConstraint : UdonSharpBehaviour
     [Tooltip("解除時に初期の位置(ローカル)へ戻すか")]
     public bool resetOnDetach = true;
 
-    /// <summary>Core が装着しているプレイヤーID(ミラー。-1=未装着)。自分でなくても入る。読み取り専用</summary>
+    /// <summary>Core が装着しているプレイヤー ID（-1 = 未装着、他人の場合も格納）。読み取り専用</summary>
     [HideInInspector] public int targetPlayerId = -1;
 
-    /// <summary>外部スクリプト(揺れ等)が毎フレーム書き込む動的な拘束位置オフセット(ワールド座標)。解除時に 0 へ戻る</summary>
+    /// <summary>外部スクリプトから毎フレーム書き込む動的オフセット（ワールド座標）。解除時に 0 へ戻る</summary>
     [HideInInspector] public Vector3 dynamicOffset = Vector3.zero;
 
     private VRCPlayerApi _localPlayer;
     private Vector3 _initialLocalPosition;
     private bool _initialized = false;
-    private bool _active = false;      // 対象が自分で拘束を駆動中
+    private bool _active = false;      // ローカルプレイヤーを拘束駆動中
     private bool _firstUpdate = false;
 
     // ------------------------------------------------------------------ ライフサイクル
@@ -94,7 +89,7 @@ public class PlayerRestraintConstraint : UdonSharpBehaviour
         dynamicOffset = Vector3.zero;
     }
 
-    // ------------------------------------------------------------------ Core からのイベント
+    // ------------------------------------------------------------------ Core イベント
 
     public void OnBoneAttach()
     {
@@ -108,7 +103,7 @@ public class PlayerRestraintConstraint : UdonSharpBehaviour
         Resync();
     }
 
-    /// <summary>Core の状態を読み直し、対象が自分なら拘束を開始、そうでなければ停止する</summary>
+    /// <summary>Core の状態と channel の一致を読み直し、対象が自分なら拘束開始、そうでなければ停止</summary>
     public void Resync()
     {
         int id = (core != null && core.IsAttachedOnChannel(channel)) ? core.targetPlayerId : -1;
@@ -134,7 +129,7 @@ public class PlayerRestraintConstraint : UdonSharpBehaviour
     {
         if (core == null) { return; }
         int coreId = core.IsAttachedOnChannel(channel) ? core.targetPlayerId : -1;
-        if (coreId != targetPlayerId) { Resync(); } // 取りこぼし・channel 違いのフォールバック
+        if (coreId != targetPlayerId) { Resync(); } // イベント取りこぼし・channel 変化時のフォールバック
         if (!_active) { return; }
         if (_localPlayer == null || !_localPlayer.IsValid()) { return; }
 
@@ -144,7 +139,7 @@ public class PlayerRestraintConstraint : UdonSharpBehaviour
 
         if (_firstUpdate)
         {
-            // 初回は現在地で拘束を始める(オブジェクトをプレイヤーへ合わせる)
+            // 初回は現在地で拘束を開始（アンカーをプレイヤーボーンへ移動）
             transform.position = bonePosition;
             _firstUpdate = false;
             return;
@@ -155,7 +150,7 @@ public class PlayerRestraintConstraint : UdonSharpBehaviour
     private void RestrainPlayer(VRCPlayerApi player, Vector3 bonePosition)
     {
         Vector3 restraintPosition = transform.position + positionOffset + dynamicOffset;
-        // 地面にいる場合は拘束位置のYをプレイヤーのY以上にする(地面に埋まらないように)
+        // 接地中は拘束位置の Y をボーン Y 以上に保ち、地面へのめり込みを防止
         if (player.IsPlayerGrounded()) { restraintPosition.y = Mathf.Max(restraintPosition.y, bonePosition.y); }
 
         Vector3 diff = restraintPosition - bonePosition;
@@ -170,7 +165,7 @@ public class PlayerRestraintConstraint : UdonSharpBehaviour
 
     // ------------------------------------------------------------------ 状態問い合わせ
 
-    /// <summary>自分がこの拘束で駆動されているか</summary>
+    /// <summary>ローカルプレイヤーをこの拘束で現在駆動中なら true</summary>
     public bool IsAttached()
     {
         return _active;
