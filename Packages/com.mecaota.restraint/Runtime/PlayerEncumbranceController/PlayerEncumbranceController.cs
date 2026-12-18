@@ -85,8 +85,9 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
     // 同期しない(本人の端末の速度にしか効かないため)
     private bool locked;
 
-    private UdonSharpBehaviour[] holders = new UdonSharpBehaviour[MaxHolders];
-    private float[] moves = new float[MaxHolders], jumps = new float[MaxHolders], gravities = new float[MaxHolders];
+    // 最後の 1 件はまとめ役自身(this)の枠
+    private UdonSharpBehaviour[] holders = new UdonSharpBehaviour[MaxHolders + 1];
+    private float[] moves = new float[MaxHolders + 1], jumps = new float[MaxHolders + 1], gravities = new float[MaxHolders + 1];
     private int count;
     private VRCPlayerApi local;
     private float baseWalk, baseRun, baseStrafe, baseJump, baseGravity;
@@ -146,7 +147,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         int i = IndexOf(holder);
         if (i < 0)
         {
-            if (count >= MaxHolders) return;
+            if (count >= (holder == this ? holders.Length : MaxHolders)) return;
             if (count == 0) SaveBase();
             i = count++;
             holders[i] = holder;
