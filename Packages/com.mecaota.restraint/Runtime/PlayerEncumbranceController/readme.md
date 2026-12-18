@@ -53,9 +53,10 @@ if (Controller() != null) controller.Release(this);
   - 返すのは頼まれた倍率です。別のシステムが速度を上書きしていても、その実際の値は返しません
   - 重力は扱いません(`Hold` の `gravity` は倍率ではなく、値そのもののため)
 - `_Add(int)`: 動きにくさを増減します(負なら減らす)。本人のまとめ役で、有効なときだけ効きます。値が変わらなくても掛け直すので、`immobileAt` を変えた後は `_Add(0)` を呼びます
-- `_Reset()`: 動きにくさを 0 に戻します(`SendCustomEvent` 可)
+- `_Lock()`: 動きにくさの値に関係なく、リスポーンか `_Reset()` まで移動もジャンプもできなくします(`SendCustomEvent` 可)
+- `_Reset()`: 動きにくさを 0 に戻し、`_Lock()` も外します(`SendCustomEvent` 可)
 
-窓口に対して `Hold` などを呼んでも、そのまままとめ役に渡します。`_Add` / `_Reset` は、まとめ役(PlayerObject の複製)に対して呼んでください。
+窓口に対して `Hold` などを呼んでも、そのまままとめ役に渡します。`_Add` / `_Reset` はまとめ役(PlayerObject の複製)に対して呼んでください(`_Lock` は窓口から呼んでもまとめ役に渡します)。
 
 ## 動き
 
@@ -73,6 +74,7 @@ if (Controller() != null) controller.Release(this);
 - もがくと、1 回ごとに `Recover Amount` だけ減ります。VR は手を速く振り返した時、デスクトップは移動キーを新しく倒した時に数えます
 - 時間では減りません。リスポーンと `_Reset()` で 0 に戻ります
 - `Animator` を設定すると、全端末で値が変わるたびに float の `Amount` に 値 ÷ 255 を、bool の `Immobile` に「値 ≥ `Immobile At`」を入れます。どちらのパラメーターも Animator に用意してください(無いと、値が変わるたびに全端末で警告が出ます)
+- `_Lock()` を呼ぶと、`amount` の値に関係なくリスポーンか `_Reset()` まで移動もジャンプもできなくなります。その間はもがいても値が減らず、`Animator` の `Amount` と `Immobile` も変わりません(本人の端末だけで持ち、同期しません)
 - ほかのギミックから値を読むときは、同期変数 `amount`(int)を `GetProgramVariable("amount")` で読みます
 
 ## 速度のイベント

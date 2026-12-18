@@ -27,6 +27,7 @@ using VRC.Udon.Common;
 /// ・値が immobileAt より小さい間は倍率を「1 − 値 ÷ immobileAt」以下に、immobileAt 以上で移動もジャンプもできない。
 /// ・もがくと 1 回ごとに recoverAmount だけ減る。VR は手の速い反転、デスクトップは移動キーを新しく倒した時。時間では減らない。
 /// ・animator を設定すると、全端末で値が変わるたびに float の Amount に 値 ÷ 255 を、bool の Immobile に「値 ≥ immobileAt」を入れる。
+/// ・_Lock() で、値に関係なくリスポーンか _Reset() まで移動もジャンプもできなくする(その間はもがいても値が減らない。Animator は変わらず、同期もしない。窓口から呼んでもまとめ役へ渡す)。
 /// 速度はローカル専用。送り手は自分のクライアントで、自分に関係するときだけ送ること。
 /// </summary>
 [UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]
@@ -81,6 +82,8 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
     public Animator animator;
 
     [UdonSynced] private int amount;
+    // 同期しない(本人の端末の速度にしか効かないため)
+    private bool locked;
 
     private UdonSharpBehaviour[] holders = new UdonSharpBehaviour[MaxHolders];
     private float[] moves = new float[MaxHolders], jumps = new float[MaxHolders], gravities = new float[MaxHolders];
@@ -243,8 +246,16 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         ApplySpeed();
     }
 
-    // 動きにくさを 0 に戻す(SendCustomEvent 可)
-    public void _Reset() { _Add(-MaxAmount); }
+    // リスポーンか _Reset まで、動きにくさと関係なく動けなくする(SendCustomEvent 可。窓口ならまとめ役へ渡す)
+    public void _Lock()
+    {
+        if (!IsHub()) { if (hub != null) hub._Lock(); return; }
+        locked = true;
+        ApplySpeed();
+    }
+
+    // 動きにくさを 0 にし、_Lock も外す(SendCustomEvent 可)
+    public void _Reset() { locked = false; _Add(-MaxAmount); }
 
     public override void OnDeserialization() { ApplyAnimator(); }
 
@@ -269,7 +280,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
     {
         if (syncAt >= 0f && Time.time >= syncAt) { syncAt = -1f; RequestSerialization(); }
         // もがきは本人のまとめ役の VR だけで測る(デスクトップは移動キーで数える)
-        if (!IsHub() || !Ready() || !local.IsUserInVR() || recoverAmount == 0) { tracking = false; return; }
+        if (locked || !IsHub() || !Ready() || !local.IsUserInVR() || recoverAmount == 0) { tracking = false; return; }
         Struggle();
     }
 
@@ -285,9 +296,10 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
     {
         if (!enabled || !gameObject.activeInHierarchy) return;
         float move = GetRatio(), jump = Free;
-        int value = IsHub() ? amount : 0;
+        bool self = IsHub();
+        int value = self ? amount : 0;
         int at = Mathf.Max(immobileAt, 1);
-        if (value >= at) { move = 0f; jump = 0f; }
+        if ((self && locked) || value >= at) { move = 0f; jump = 0f; }
         else if (value > 0) move = Mathf.Min(move, 1f - (float)value / at);
         if (jump == Free && Mathf.Abs(move - 1f) < .0001f) { Release(this); return; }
         Hold(this, Mathf.Max(move, 0f), jump, Free);
@@ -461,7 +473,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
         int sign = value >= .5f ? 1 : value <= -.5f ? -1 : Mathf.Abs(value) < .3f ? 0 : keySign[axis];
         bool pressed = sign != 0 && sign != keySign[axis];
         keySign[axis] = sign;
-        if (!pressed || recoverAmount == 0 || !IsHub() || !Ready() || local.IsUserInVR()) return;
+        if (!pressed || locked || recoverAmount == 0 || !IsHub() || !Ready() || local.IsUserInVR()) return;
         _Add(-recoverAmount);
     }
 }
