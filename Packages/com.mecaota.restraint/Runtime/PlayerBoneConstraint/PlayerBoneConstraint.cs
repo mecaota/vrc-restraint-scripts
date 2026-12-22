@@ -3,16 +3,8 @@ using UnityEngine;
 using VRC.SDKBase;
 
 /// <summary>
-/// RestraintCore に装着されたプレイヤーのボーンへ、この GameObject を追従させる追従器
-/// (VRC Position Constraint のプレイヤー版)。
-///
-/// 「誰に装着されているか」は Core が同期・管理し、本コンポーネントは Core の OnBoneAttach / OnBoneDetach を受けて
-/// 追従を開始/停止する。Core の receivers に登録するか、Core と同じ GameObject に置く(兄弟イベント)。
-/// 非アクティブ中にイベントを取りこぼしても OnEnable と毎フレームのエッジ検出で Core の状態に追いつく。
-///
-/// 追従先ボーンは自分の targetBone(useCoreBone=OFF)か、Core が装着したボーン(useCoreBone=ON)。
-/// 1 つの Core に部位ごとの追従器を複数ぶら下げる(部位ごとに別の装飾を付けるなど)用途と、
-/// Core と同居して Core のボーンに装飾を追従させる用途の両方に使える。
+/// RestraintCore に装着されたプレイヤーのボーンへこの GameObject を追従させる（VRC Position Constraint のプレイヤー版）。
+/// Core の OnBoneAttach / OnBoneDetach と毎フレームの状態確認で追従を開始／停止し、useCoreBone に応じて追従ボーンを選ぶ。
 /// </summary>
 [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
 public class PlayerBoneConstraint : UdonSharpBehaviour
@@ -63,16 +55,16 @@ public class PlayerBoneConstraint : UdonSharpBehaviour
     [Tooltip("解除時に初期の位置・回転・スケール(ローカル)へ戻すか")]
     public bool resetOnDetach = true;
 
-    /// <summary>追従中のプレイヤーID(Core のミラー。-1=未追従)。読み取り専用</summary>
+    /// <summary>追従中のプレイヤー ID（Core の読み取り専用ミラー、-1 = 未追従）</summary>
     [HideInInspector] public int targetPlayerId = -1;
 
     protected Vector3 initialLocalPosition;
     protected Quaternion initialLocalRotation;
     protected Vector3 initialLocalScale;
     protected VRCPlayerApi playerCache;
-    /// <summary>装着直後の最初の更新か(派生クラスはこのフレームだけ強さ 1 で合わせる)</summary>
+    /// <summary>装着直後の初回スナップ待ちフラグ（有効なボーン姿勢が取れるまで待機し、初回のみ強さ 1 で追従）</summary>
     protected bool snapPending;
-    // UpdateConstraint の中でボーンの姿勢が取れなかったら立てる(アバター読み込み中など)。立っていれば初回のスナップを次のフレームに持ち越す
+    // ボーン姿勢が未取得（ロード中等）なら立て、初回スナップを次フレームへ持ち越す
     protected bool poseMissed;
 
     private bool _initialized = false;
@@ -100,35 +92,35 @@ public class PlayerBoneConstraint : UdonSharpBehaviour
     protected void OnEnable()
     {
         Initialize();
-        Resync(); // 非アクティブ中に落ちたイベントの補完
+        Resync(); // 非アクティブ中のイベント取りこぼしを補完
     }
 
     protected void OnDisable()
     {
-        // 非表示になったら初期位置へ(表示復帰時は OnEnable の Resync で追従再開)
+        // 追従中に非アクティブ化された場合のみ初期姿勢へ戻す（再有効化時は Resync で再開）
         if (_following && resetOnDetach) { ResetTransform(); }
         _following = false;
         targetPlayerId = -1;
         playerCache = null;
     }
 
-    // ------------------------------------------------------------------ Core からのイベント
+    // ------------------------------------------------------------------ Core イベント
 
-    /// <summary>RestraintCore の装着イベント(receivers 登録または兄弟)</summary>
+    /// <summary>RestraintCore からの装着通知</summary>
     public void OnBoneAttach()
     {
         Initialize();
         Resync();
     }
 
-    /// <summary>RestraintCore の解除イベント</summary>
+    /// <summary>RestraintCore からの解除通知</summary>
     public void OnBoneDetach()
     {
         Initialize();
         Resync();
     }
 
-    /// <summary>Core の状態を読み直して追従の開始/停止を合わせる</summary>
+    /// <summary>Core の状態と channel の一致を読み直し、追従の開始・停止を切り替える</summary>
     public void Resync()
     {
         int id = (core != null && core.IsAttachedOnChannel(channel)) ? core.targetPlayerId : -1;
@@ -153,10 +145,10 @@ public class PlayerBoneConstraint : UdonSharpBehaviour
         }
     }
 
-    /// <summary>追従開始時のフック(派生クラス用)</summary>
+    /// <summary>追従開始時フック（派生クラス用）</summary>
     protected virtual void OnFollowStarted() { }
 
-    /// <summary>追従停止時のフック(派生クラス用)</summary>
+    /// <summary>追従停止時フック（派生クラス用）</summary>
     protected virtual void OnFollowStopped() { }
 
     // ------------------------------------------------------------------ 追従
@@ -165,7 +157,7 @@ public class PlayerBoneConstraint : UdonSharpBehaviour
     {
         if (core == null) { return; }
         int coreId = core.IsAttachedOnChannel(channel) ? core.targetPlayerId : -1;
-        if (coreId != targetPlayerId) { Resync(); } // 配線漏れ・取りこぼし・channel 違いのフォールバック
+        if (coreId != targetPlayerId) { Resync(); } // 配線漏れ・取りこぼし・channel 変化時のフォールバック
         if (!_following) { return; }
         VRCPlayerApi player = ResolvePlayer();
         if (player == null) { return; }
@@ -174,13 +166,13 @@ public class PlayerBoneConstraint : UdonSharpBehaviour
         if (!poseMissed) { snapPending = false; }
     }
 
-    /// <summary>毎フレームの追従処理。派生クラスで置き換え/拡張する</summary>
+    /// <summary>毎フレームの追従更新（派生クラスで差し替え／拡張）</summary>
     protected virtual void UpdateConstraint(VRCPlayerApi targetPlayer)
     {
         SetConstraint(targetPlayer);
     }
 
-    /// <summary>位置・回転・スケールの標準追従</summary>
+    /// <summary>位置・回転・スケールの標準追従を適用</summary>
     protected void SetConstraint(VRCPlayerApi targetPlayer)
     {
         Vector3 bonePosition;
@@ -206,7 +198,7 @@ public class PlayerBoneConstraint : UdonSharpBehaviour
         }
     }
 
-    /// <summary>実際に追従するボーン</summary>
+    /// <summary>実際に追従対象とするボーンを返す</summary>
     protected HumanBodyBones ResolveBone()
     {
         return (useCoreBone && core != null) ? core.targetBone : targetBone;
@@ -230,7 +222,7 @@ public class PlayerBoneConstraint : UdonSharpBehaviour
 
     // ------------------------------------------------------------------ 状態問い合わせ
 
-    /// <summary>追従中か(対象プレイヤーが在室していること)</summary>
+    /// <summary>追従中かつ対象プレイヤーが在室していれば true</summary>
     public bool IsAttached()
     {
         return _following && ResolvePlayer() != null;

@@ -3,10 +3,9 @@ using UnityEngine;
 using VRC.SDKBase;
 
 /// <summary>
-/// 2 本のボーンの間に、この GameObject の位置・向き・長さと太さを合わせる追従器。
-/// from には基底の targetBone(ResolveBone)、to には toBone を使い、Y 軸を from→to の向きに揃える。
-/// 前提: 親の lossyScale が 1 で、表示するメッシュが 1 単位(Cube など)であること。
-/// 基底の followPosition / followRotation / followScale と各 offset は使わない。useCoreBone は始点だけに効く。
+/// 2 本のボーン（始点: ResolveBone()、終点: toBone）の間に位置・向き・長さと太さを合わせる追従器。
+/// Y 軸を始点→終点に揃える。親の lossyScale が 1 かつ 1 単位メッシュであることが前提。
+/// 基底の位置／回転／スケール追従設定と各オフセットは使わない（useCoreBone は始点のみ有効）。
 /// </summary>
 [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
 public class PlayerBonePairConstraint : PlayerBoneConstraint
@@ -39,14 +38,14 @@ public class PlayerBonePairConstraint : PlayerBoneConstraint
         Vector3 delta = to - from;
         float length = delta.magnitude;
 
-        // 始点と終点が同じボーン等で長さ 0 でも始点に追従させるため、早期 return せず上向きを代用する
+        // 距離が極小（同ボーン解決時等）でも位置・向きを始点へ合わせるため、上方向を代用して続行
         Vector3 dir = length < 1e-4f ? fromRot * Vector3.up : delta / length;
         Vector3 hint = fromRot * Vector3.forward;
         if (Mathf.Abs(Vector3.Dot(dir, hint)) > 0.95f)
         {
             hint = fromRot * Vector3.right;
         }
-        // LookRotation は +Z を dir に向けるので、X+90° で +Y を dir に揃える
+        // LookRotation は +Z を対象に向けるため、X+90° 回転で +Y を dir に一致させる
         Quaternion targetRotation = Quaternion.LookRotation(dir, hint) * Quaternion.Euler(90f, 0f, 0f);
 
         float strength = snapPending ? 1f : followStrength;

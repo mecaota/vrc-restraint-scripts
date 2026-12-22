@@ -14,13 +14,13 @@ namespace Mecaota.Restraint.ObjectPullPush
 
     public class ObjectPullPush : UdonSharpBehaviour
     {
-        // Rigidbodyキャッシュ（複数対応）
+        // SetTargetObjects() 経由でキャッシュされた Rigidbody 配列（Inspector 設定分は未キャッシュのため座標を直接移動）
         private Rigidbody[] cachedRigidbodies = null;
 
         [Header("閾値")]
         public float minDistance = 0.1f;
         [Header("引き寄せ/押し出し対象(複数可)")]
-        public GameObject[] targetObjects; // 対象オブジェクト群
+        public GameObject[] targetObjects; // 操作対象（Inspector 設定のみの場合は Rigidbody を使用せず座標を直接移動）
         [Header("引き寄せ/押し出しの強さ")]
         public float force = 5f;
         [Header("InteractでPush/Pull切替を有効にする")]
@@ -31,14 +31,13 @@ namespace Mecaota.Restraint.ObjectPullPush
         public bool autoUpdate = false;
 
 
-        // 外部からPush/Pull切替
-        // mode: PullPushMode.Pull または PullPushMode.Push を直接指定
+        /// <summary>Pull / Push モードを設定</summary>
         public void SetPullMode(PullPushMode newMode)
         {
             mode = newMode;
         }
 
-        // forceを掛けたベクトルを返す
+        // 対象への移動／力ベクトルを計算（minDistance 未満はゼロ）
         private Vector3 GetForceVector(GameObject obj)
         {
             if (obj == null) return Vector3.zero;
@@ -52,7 +51,7 @@ namespace Mecaota.Restraint.ObjectPullPush
             return dir * force;
         }
 
-        // targetObjectsセット時にRigidbodyをキャッシュ
+        // SetTargetObjects() 呼び出し時に Rigidbody をキャッシュ（Inspector 設定分はここを通らない）
         private void CacheRigidbodies()
         {
             if (targetObjects == null)
@@ -74,7 +73,7 @@ namespace Mecaota.Restraint.ObjectPullPush
             }
         }
 
-        // targetObjectsのプロパティ変更時にキャッシュ更新
+        /// <summary>対象オブジェクトを差し替え、Rigidbody キャッシュを再構築</summary>
         public void SetTargetObjects(GameObject[] objs)
         {
             targetObjects = objs;
@@ -89,12 +88,12 @@ namespace Mecaota.Restraint.ObjectPullPush
             }
         }
 
-        // VRC_Pickup連携: InteractでPush/Pull切替、Useで実行
+        // VRC_Pickup 連携: Interact でモード切替、Use 押下中は自動更新を有効化
         public override void Interact()
         {
             if (enableInteractToggle)
             {
-                ToggleMode(); // Interact時はprivateトグル関数を呼ぶ
+                ToggleMode();
             }
         }
 
@@ -108,13 +107,12 @@ namespace Mecaota.Restraint.ObjectPullPush
             autoUpdate = false;
         }
 
-        // モードをトグルするprivate関数
         private void ToggleMode()
         {
             mode = (mode == PullPushMode.Pull) ? PullPushMode.Push : PullPushMode.Pull;
         }
 
-        // 外部から即時Push/Pull実行（複数対応）
+        /// <summary>全 targetObjects へ即時 Pull / Push を適用（キャッシュ済み Rigidbody があれば Impulse で力を加える）</summary>
         public void DoAction()
         {
             if (targetObjects == null) return;

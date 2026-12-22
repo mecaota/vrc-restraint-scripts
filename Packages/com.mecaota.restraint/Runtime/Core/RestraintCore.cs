@@ -6,37 +6,19 @@ using VRC.Udon.Common.Interfaces;
 using VRC.SDK3.UdonNetworkCalling;
 
 /// <summary>
-/// 拘束ギミックの基幹コンポーネント。
-///
-/// 「どのプレイヤーの、どのボーンに、どのオフセットで装着されているか」を [UdonSynced](Manual) で
-/// 全クライアントに共有し、その同期状態から
-/// ・自分自身のボーン追従(followPosition / followRotation / followScale)
-/// ・装着/解除イベントの発火(Inspector の receivers と、同じ GameObject 上の他 UdonBehaviour)
-/// を導出する。全クライアントが同じ同期状態から導出するため、遅入室者にも装着状態が復元される。
-///
-/// 1 Core = 1 プレイヤーの装着セッション。追従させたい装飾は PlayerBoneConstraint 等の追従器を
-/// receivers に登録(または同じ GameObject に同居)させ、Core のイベントで動かす。
-///
-/// 装着トリガーは FukuroUdon の ActiveRelay 等から SendCustomEvent で
-/// AttachLocalPlayer / DetachSelf / Detach / Toggle を呼ぶ。
-///
-/// 注意:
-/// ・この GameObject は常時アクティブにしておく(非アクティブな UdonBehaviour は同期を受け取れない)。
-///   見た目の切替は子や別オブジェクトで行う。
-/// ・同じ GameObject に置く他の UdonBehaviour は SyncMethod を Manual に揃える(混在は SDK が警告する)。
-/// ・追従は PostLateUpdate(アニメ/IK 適用後のボーン位置を読むため)。
-/// ・複数の同期フィールドを FieldChangeCallback で個別に扱うと逆シリアライズの順序に依存するため、
-///   OnDeserialization → ApplyState() の一本に集約している。
+/// 拘束ギミックの基幹コンポーネント。装着状態（プレイヤー・ボーン・オフセット・channel）を Manual 同期し、
+/// 自身のボーン追従と装着／解除イベントの発火を行う（詳細は Runtime/Core/readme.md）。
+/// 同一 GameObject 上の他 UdonBehaviour は Manual 同期に揃え、GameObject は常時アクティブにする。
 /// </summary>
 [UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]
 public class RestraintCore : UdonSharpBehaviour
 {
-    /// <summary>同じ GameObject 上の他 UdonBehaviour へ送る固定イベント名(装着)</summary>
+    /// <summary>同一 GameObject 上の他 UdonBehaviour へ送る固定イベント名（装着）</summary>
     public const string EVENT_ATTACH = "OnBoneAttach";
-    /// <summary>同じ GameObject 上の他 UdonBehaviour へ送る固定イベント名(解除)</summary>
+    /// <summary>同一 GameObject 上の他 UdonBehaviour へ送る固定イベント名（解除）</summary>
     public const string EVENT_DETACH = "OnBoneDetach";
     public const int NO_PLAYER = -1;
-    /// <summary>追従器の channel に指定すると、どの装着元(channel)にも反応する</summary>
+    /// <summary>追従器の channel に指定すると、すべての装着元（channel）に反応する</summary>
     public const int CHANNEL_ANY = -1;
 
     [Header("ターゲット設定")]
@@ -110,22 +92,22 @@ public class RestraintCore : UdonSharpBehaviour
     [Tooltip("AttachRequested が使う装着元ID(channel)")]
     public int requestedChannel = 0;
 
-    // ---- 読み取り専用の状態ミラー(非アクティブでも読めるようフィールドで公開。外部から書き込まないこと)
+    // 読み取り専用の同期ミラー（非アクティブ時も外部から参照できるようフィールド公開。書き込み禁止）
     [HideInInspector] public int targetPlayerId = NO_PLAYER;
     [HideInInspector] public HumanBodyBones targetBone = HumanBodyBones.Hips;
-    /// <summary>現在の装着元ID(channel)のミラー。未装着時は直前の値が残るので targetPlayerId と併せて読む</summary>
+    /// <summary>現在の装着元 ID（channel）のミラー。未装着時は直前の値が残るため targetPlayerId と併せて確認する</summary>
     [HideInInspector] public int channel = 0;
 
-    // ---- 同期状態(正)。書き込みはオーナー取得後、RequestSerialization とセットで行う
+    // 同期状態の正本（オーナー取得と RequestSerialization を対にして更新）
     [UdonSynced] private int _syncPlayerId = NO_PLAYER;
     [UdonSynced] private byte _syncBone = (byte)HumanBodyBones.Hips;
     [UdonSynced] private Vector3 _syncPosOffset = Vector3.zero;
     [UdonSynced] private Quaternion _syncRotOffset = Quaternion.identity;
     [UdonSynced] private int _syncChannel = 0;
 
-    // ---- 実行時
-    private int _appliedPlayerId = NO_PLAYER; // 最後にイベントを発火した playerId(遷移検出)
-    private int _appliedChannel; // 最後にイベントを発火した channel(同じプレイヤーの付け替えの検出)
+    // 実行時状態
+    private int _appliedPlayerId = NO_PLAYER; // 最後にイベントを発火した playerId（遷移検出用）
+    private int _appliedChannel; // 最後にイベントを発火した channel（同一プレイヤーの付け替え検出用）
     private VRCPlayerApi _playerCache;
     private VRCPlayerApi _localPlayer;
     private Vector3 _initialLocalPosition;
@@ -147,7 +129,7 @@ public class RestraintCore : UdonSharpBehaviour
         CollectSiblings();
     }
 
-    // 同じ GameObject 上の他 UdonBehaviour(自分を除く)を集める(FukuroUdon ManualObjectSync と同じ作り)
+    // 同一 GameObject 上の他 UdonBehaviour（自分以外）を通知対象として収集
     private void CollectSiblings()
     {
         UdonBehaviour[] all = GetComponents<UdonBehaviour>();
@@ -169,12 +151,12 @@ public class RestraintCore : UdonSharpBehaviour
     private void OnEnable()
     {
         Initialize();
-        ApplyState(); // 再有効化時に同期状態から復元(装着中なら OnBoneAttach を再送)
+        ApplyState(); // 再有効化時に同期状態から復元（装着中なら OnBoneAttach を再送）
     }
 
     private void OnDisable()
     {
-        // 同期状態は触らない(非アクティブ中は同期に参加できない)。ローカルの表示だけ未装着に落とす
+        // 非アクティブ中は同期に参加できないため同期変数は触らず、ローカル表示のみ未装着へ戻す
         if (_appliedPlayerId >= 0)
         {
             _appliedPlayerId = NO_PLAYER;
@@ -186,7 +168,7 @@ public class RestraintCore : UdonSharpBehaviour
 
     // ------------------------------------------------------------------ 装着 / 解除 API
 
-    /// <summary>ローカルプレイヤーを defaultBone に装着する(SendCustomEvent 可)</summary>
+    /// <summary>ローカルプレイヤーを defaultBone・defaultChannel で装着（SendCustomEvent 可）</summary>
     public void AttachLocalPlayer()
     {
         Initialize();
@@ -194,27 +176,27 @@ public class RestraintCore : UdonSharpBehaviour
         AttachToBone(_localPlayer.playerId, defaultBone);
     }
 
-    /// <summary>指定プレイヤーを defaultBone に装着する</summary>
+    /// <summary>指定プレイヤーを defaultBone・defaultChannel で装着</summary>
     public bool Attach(int playerId)
     {
         return AttachToBone(playerId, defaultBone);
     }
 
-    /// <summary>requestedPlayerId / requestedBone / requestedChannel で装着する(SendCustomEvent 可)</summary>
+    /// <summary>requestedPlayerId / requestedBone / requestedChannel で装着（SendCustomEvent 可）</summary>
     public void AttachRequested()
     {
         AttachToBoneOnChannel(requestedPlayerId, requestedBone, requestedChannel);
     }
 
-    /// <summary>指定プレイヤーの指定ボーンに defaultChannel で装着する</summary>
+    /// <summary>指定プレイヤーの指定ボーンに defaultChannel で装着</summary>
     public bool AttachToBone(int playerId, HumanBodyBones bone)
     {
         return AttachToBoneOnChannel(playerId, bone, defaultChannel);
     }
 
     /// <summary>
-    /// 指定プレイヤーの指定ボーンに、装着元ID(channel)付きで装着する。呼んだクライアントがオーナーになり同期する。
-    /// 占有中(別プレイヤー)は allowReplace が OFF なら無視して false を返す。
+    /// 指定プレイヤーの指定ボーンに装着元 ID（channel）付きで装着し、呼び出し元クライアントをオーナーにして同期する。
+    /// 他プレイヤーが装着中の場合は allowReplace が OFF なら無視して false を返す。
     /// </summary>
     public bool AttachToBoneOnChannel(int playerId, HumanBodyBones bone, int attachChannel)
     {
@@ -234,7 +216,7 @@ public class RestraintCore : UdonSharpBehaviour
         return true;
     }
 
-    /// <summary>誰が呼んでも解除する(救助用。SendCustomEvent 可)</summary>
+    /// <summary>対象に関わらず解除（救助用、SendCustomEvent 可）</summary>
     public void Detach()
     {
         Initialize();
@@ -246,7 +228,7 @@ public class RestraintCore : UdonSharpBehaviour
         RequestSerialization();
     }
 
-    /// <summary>対象が自分のときだけ解除する(自力脱出用。SendCustomEvent 可)</summary>
+    /// <summary>対象がローカルプレイヤー本人のときのみ解除（自力脱出用、SendCustomEvent 可）</summary>
     public void DetachSelf()
     {
         Initialize();
@@ -255,14 +237,14 @@ public class RestraintCore : UdonSharpBehaviour
         Detach();
     }
 
-    /// <summary>未装着ならローカルプレイヤーを装着、装着中なら(誰であっても)解除する(SendCustomEvent 可)</summary>
+    /// <summary>未装着ならローカルプレイヤーを装着、装着中なら解除（SendCustomEvent 可）</summary>
     public void Toggle()
     {
         if (_syncPlayerId < 0) { AttachLocalPlayer(); }
         else { Detach(); }
     }
 
-    /// <summary>ボーンを変更する。装着中なら同期し直す(オフセットは captureOffsetOnAttach に従い再計算)。未装着なら defaultBone を更新</summary>
+    /// <summary>対象ボーンを変更。装着中なら captureOffsetOnAttach に従いオフセット再計算後に再同期し、未装着なら defaultBone を更新</summary>
     public void SetTargetBone(HumanBodyBones bone)
     {
         Initialize();
@@ -279,13 +261,13 @@ public class RestraintCore : UdonSharpBehaviour
         RequestSerialization();
     }
 
-    /// <summary>requestedBone でボーンを変更する(SendCustomEvent 可)</summary>
+    /// <summary>requestedBone へボーンを変更（SendCustomEvent 可）</summary>
     public void SetBoneRequested()
     {
         SetTargetBone(requestedBone);
     }
 
-    /// <summary>固定オフセットを設定する。装着中なら同期し直す</summary>
+    /// <summary>固定オフセットを更新。装着中なら同期用オフセットも更新して再同期（追従への反映は次回の PostLateUpdate）</summary>
     public void SetOffset(Vector3 position, Vector3 eulerRotation)
     {
         Initialize();
@@ -298,14 +280,14 @@ public class RestraintCore : UdonSharpBehaviour
         RequestSerialization();
     }
 
-    /// <summary>ネットワーク経由で装着を依頼する入口(オーナー宛てに送ると先着順が保証される)</summary>
+    /// <summary>ネットワーク経由の装着依頼（オーナー宛て送信で先着順を保証）</summary>
     [NetworkCallable]
     public void RequestAttach(int playerId, int bone, int attachChannel)
     {
         AttachToBoneOnChannel(playerId, (HumanBodyBones)bone, attachChannel);
     }
 
-    /// <summary>ネットワーク経由で解除を依頼する入口</summary>
+    /// <summary>ネットワーク経由の解除依頼</summary>
     [NetworkCallable]
     public void RequestDetach()
     {
@@ -324,7 +306,7 @@ public class RestraintCore : UdonSharpBehaviour
         return playerId >= 0 && targetPlayerId == playerId;
     }
 
-    /// <summary>装着中で、かつ装着元が指定 channel か(channel が CHANNEL_ANY なら装着中なら true)</summary>
+    /// <summary>装着中かつ指定 channel に一致すれば true（CHANNEL_ANY なら装着中で true）</summary>
     public bool IsAttachedOnChannel(int filterChannel)
     {
         return targetPlayerId >= 0 && (filterChannel == CHANNEL_ANY || channel == filterChannel);
@@ -336,7 +318,7 @@ public class RestraintCore : UdonSharpBehaviour
         return _localPlayer != null && targetPlayerId >= 0 && targetPlayerId == _localPlayer.playerId;
     }
 
-    /// <summary>装着中のプレイヤー(未装着・退室済みなら null)</summary>
+    /// <summary>装着中のプレイヤーを返す（未装着・退室済みなら null）</summary>
     public VRCPlayerApi GetTargetPlayer()
     {
         if (targetPlayerId < 0) { return null; }
@@ -358,9 +340,8 @@ public class RestraintCore : UdonSharpBehaviour
     }
 
     /// <summary>
-    /// 同期フィールドからミラー・追従・イベントを導出する。ローカル書き込み後と逆シリアライズ後の両方から呼ぶ。
-    /// playerId か channel の遷移でイベントを発火する(ボーン/オフセットの変更はイベント無しで次フレームの追従に反映)。
-    /// 同じプレイヤーのまま channel だけ変わったときも、解除 → 装着の順に送り、channel で絞る受け手が状態を合わせ直せるようにする。
+    /// 同期フィールドから状態ミラー・追従・イベントを一括導出する（逆シリアライズ順依存を避けるため FieldChangeCallback を使わず集約）。
+    /// 同一プレイヤーで channel のみ変わった場合も解除 → 装着の順に発火し、channel で絞る受信側が追従し直せるようにする。
     /// </summary>
     private void ApplyState()
     {
@@ -378,7 +359,7 @@ public class RestraintCore : UdonSharpBehaviour
         if (targetPlayerId >= 0)
         {
             VRCPlayerApi player = GetTargetPlayer();
-            if (player != null) { Follow(player); } // このフレームで姿勢を合わせ、1 フレームの飛びを防ぐ
+            if (player != null) { Follow(player); } // 同フレーム内で姿勢を合わせ、1 フレームの飛びを防止
             DispatchAttach();
         }
         else if (resetOnDetach)
@@ -390,17 +371,17 @@ public class RestraintCore : UdonSharpBehaviour
     public override void OnPlayerLeft(VRCPlayerApi player)
     {
         if (player == null || player.playerId != _syncPlayerId) { return; }
-        // 全クライアントでローカル表示を先に解除する。非オーナーの書き込みは次の受信で同じ -1 に上書きされるので無害
+        // 全クライアントでローカル表示を先に解除（非オーナーの書き込みは次の受信で同じ NO_PLAYER に上書きされるため無害）
         _syncPlayerId = NO_PLAYER;
         ApplyState();
         if (Networking.IsOwner(gameObject)) { RequestSerialization(); }
-        // オーナー自身が退室した場合は OnOwnershipTransferred で新オーナーが再送する
+        // オーナー自身が退室した場合は OnOwnershipTransferred で新オーナーが再送
     }
 
     public override void OnOwnershipTransferred(VRCPlayerApi player)
     {
         if (player == null || !player.isLocal) { return; }
-        // 新オーナーになった: 対象が既にいなければ掃除し、いずれにせよ自分の見ている状態を再送して収束させる
+        // 新オーナー就任時: 対象が退室済みなら掃除し、現在の状態を再送して全クライアントを収束させる
         if (_syncPlayerId >= 0)
         {
             VRCPlayerApi target = VRCPlayerApi.GetPlayerById(_syncPlayerId);
@@ -416,7 +397,7 @@ public class RestraintCore : UdonSharpBehaviour
     public override void OnPlayerRespawn(VRCPlayerApi player)
     {
         if (!detachOnRespawn || player == null) { return; }
-        // 本人のクライアントだけが書く(OnPlayerRespawn の発火範囲に依存しない)
+        // OnPlayerRespawn の発火範囲に依存しないよう、対象本人のクライアントのみ解除を実行
         if (!player.isLocal || player.playerId != _syncPlayerId) { return; }
         Detach();
     }
@@ -429,7 +410,7 @@ public class RestraintCore : UdonSharpBehaviour
         VRCPlayerApi player = GetTargetPlayer();
         if (player == null)
         {
-            // 対象が解決できない: オーナーなら掃除して同期。非オーナーは遅入室直後などで解決前の可能性があるので待つ
+            // 対象未解決時: オーナーなら掃除して同期。非オーナーは遅入室直後のロード待ちの可能性があるため待機
             if (Networking.IsOwner(gameObject) && _syncPlayerId >= 0)
             {
                 _syncPlayerId = NO_PLAYER;
@@ -447,7 +428,7 @@ public class RestraintCore : UdonSharpBehaviour
         HumanBodyBones bone = (HumanBodyBones)(int)_syncBone;
         Vector3 bonePosition;
         Quaternion boneRotation;
-        if (!TryGetBonePose(player, bone, out bonePosition, out boneRotation)) { return; } // ボーン無し/未ロード: 前フレーム維持
+        if (!TryGetBonePose(player, bone, out bonePosition, out boneRotation)) { return; } // ボーン未取得時は前フレーム姿勢を維持
 
         if (followPosition) { transform.position = bonePosition + boneRotation * _syncPosOffset; }
         if (followRotation) { transform.rotation = boneRotation * _syncRotOffset; }
@@ -499,7 +480,7 @@ public class RestraintCore : UdonSharpBehaviour
     {
         if (receivers == null || eventName == null || eventName.Length == 0) { return; }
         bool networked = networkEventTarget != NetworkEventTarget.Self;
-        // ApplyState は全クライアントで走る。ネットワーク送信はオーナーだけが行い二重配信を防ぐ
+        // ApplyState は全クライアントで実行されるため、ネットワーク送信はオーナーのみに限定して二重配信を防止
         if (networked && !Networking.IsOwner(gameObject)) { return; }
         for (int i = 0; i < receivers.Length; i++)
         {
@@ -521,7 +502,7 @@ public class RestraintCore : UdonSharpBehaviour
 
     // ------------------------------------------------------------------ 共通ヘルパ(追従器からも使う)
 
-    /// <summary>ボーンの位置・回転を取得する。アバターに無いボーン/未ロードなら false</summary>
+    /// <summary>ボーンの位置・回転を取得。アバターに無いボーンや未ロード時は false</summary>
     public static bool TryGetBonePose(VRCPlayerApi player, HumanBodyBones bone, out Vector3 position, out Quaternion rotation)
     {
         position = Vector3.zero;
@@ -534,13 +515,12 @@ public class RestraintCore : UdonSharpBehaviour
     }
 
     /// <summary>
-    /// Unity Humanoid の階層で bone の一つ上のボーンを返す(Hips の親は Hips。LastBone や範囲外も Hips)。
-    /// アバターが省略できるボーン(UpperChest・Chest・Neck・Shoulder・指・つま先・目・顎)が無いときに、
-    /// 親をたどって代わりのボーンを探すために使う。例: Neck → UpperChest → Chest → Spine → Hips。
+    /// Humanoid 階層で一つ上の親ボーンを返す（Hips・LastBone・範囲外は Hips）。
+    /// 省略可能ボーン（UpperChest・Chest・Neck・Shoulder・指・つま先・目・顎）の代替探索に使用。
     /// </summary>
     public static HumanBodyBones ParentBone(HumanBodyBones bone)
     {
-        // enum 配列は Udon で作れないので switch で持つ。enum のまま switch せず int に直して比べる
+        // Udon は enum 配列を生成できないため switch で定義（enum 比較ではなく int 変換で分岐）
         switch ((int)bone)
         {
             case (int)HumanBodyBones.Spine: return HumanBodyBones.Hips;
@@ -602,19 +582,16 @@ public class RestraintCore : UdonSharpBehaviour
             case (int)HumanBodyBones.RightLittleIntermediate: return HumanBodyBones.RightLittleProximal;
             case (int)HumanBodyBones.RightLittleDistal: return HumanBodyBones.RightLittleIntermediate;
 
-            // Hips(終点)、LastBone、範囲外
+            // Hips（終点）、LastBone、範囲外
             default: return HumanBodyBones.Hips;
         }
     }
 
     /// <summary>
-    /// bone の位置・回転を取得する。アバターに無ければ ParentBone で親へさかのぼり、最初に取れたボーンを resolvedBone に返す。
-    /// Hips でも取れない(プレイヤーが無効、アバターの読み込み中など)ときは false を返す。このとき resolvedBone は bone のままで、
-    /// position / rotation は TryGetBonePose が失敗したときと同じ値(Vector3.zero / Quaternion.identity)になる。
-    /// ・オフセットは resolvedBone の座標系を基準に掛かる。オフセットを記録する側も掛ける側も、bone ではなく resolvedBone を使うこと。
-    /// ・どのボーンに解決されるかはクライアントごとに違うことがある(アバターの非表示や読み込みの差など)。
-    ///   全員でそろえたいときは、装着する側で解決したボーンを同期すること。
-    /// ・bone が LastBone や範囲外の値なら、GetBonePosition に渡さず Hips から取る(失敗時の resolvedBone は bone のまま)。
+    /// bone の位置・回転を取得し、無ければ親へさかのぼって最初に取れたボーンを resolvedBone に返す。
+    /// Hips でも取れない場合は false（resolvedBone は bone のまま、position / rotation は初期値）。
+    /// オフセット基準には bone ではなく resolvedBone を使用し、全体一致が必要なら解決済みボーンを同期すること。
+    /// LastBone や範囲外の値は Hips から開始する。
     /// </summary>
     public static bool TryGetBonePoseOrParent(VRCPlayerApi player, HumanBodyBones bone, out Vector3 position, out Quaternion rotation, out HumanBodyBones resolvedBone)
     {
@@ -622,10 +599,10 @@ public class RestraintCore : UdonSharpBehaviour
         rotation = Quaternion.identity;
         resolvedBone = bone;
         if (player == null || !player.IsValid()) { return false; }
-        // LastBone や範囲外の値は GetBonePosition で例外になりうるので、Hips から始める
+        // LastBone や範囲外の値は GetBonePosition で例外になり得るため Hips から開始
         int index = (int)bone;
         HumanBodyBones current = index >= 0 && index < (int)HumanBodyBones.LastBone ? bone : HumanBodyBones.Hips;
-        // いちばん深い指先でも Hips まで 11 個なので、12 回で必ず止まる
+        // 最深部の指先でも自身を含め 11 ボーン（親を 10 回たどる）で Hips に到達するため、安全上限 12 回で必ず停止
         for (int i = 0; i < 12; i++)
         {
             if (TryGetBonePose(player, current, out position, out rotation))
@@ -641,7 +618,7 @@ public class RestraintCore : UdonSharpBehaviour
         return false;
     }
 
-    /// <summary>アバターの目線の高さを基準にした倍率(referenceEyeHeight のとき 1)</summary>
+    /// <summary>アバターの目線高さを基準とした倍率（referenceEyeHeight のとき 1）</summary>
     public static float GetAvatarHeightScale(VRCPlayerApi player, float referenceEyeHeight)
     {
         if (player == null || !player.IsValid()) { return 1f; }
@@ -649,10 +626,10 @@ public class RestraintCore : UdonSharpBehaviour
         return player.GetAvatarEyeHeightAsMeters() / reference;
     }
 
-    /// <summary>主要 19 ボーンのうち point に最も近いボーンを返す(アバターに無いボーンは無視。見つからなければ Hips)</summary>
+    /// <summary>主要 19 ボーンのうち point に最も近いボーンを返す（未取得ボーンは無視、見つからなければ Hips）</summary>
     public static HumanBodyBones FindClosestBone(VRCPlayerApi player, Vector3 point)
     {
-        // enum 配列の生成(new HumanBodyBones[])は Udon に公開されていないため int で持つ
+        // Udon は new HumanBodyBones[] を生成できないため int 配列で保持
         int[] candidates = new int[]
         {
             (int)HumanBodyBones.Hips, (int)HumanBodyBones.Spine, (int)HumanBodyBones.Chest, (int)HumanBodyBones.Neck, (int)HumanBodyBones.Head,

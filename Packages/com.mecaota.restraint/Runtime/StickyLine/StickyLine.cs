@@ -4,8 +4,8 @@ using VRC.SDKBase;
 using VRC.Udon;
 
 /// <summary>
-/// targetObject から自位置へ糸(LineRenderer)を毎フレーム張る。たわみは spider-shader の SpiderSilk が描く。
-/// core を設定すると、その RestraintCore が装着中のときだけ描画する(未装着時は LineRenderer を無効化)。
+/// targetObject から自位置へ LineRenderer で糸を描画する（たわみは spider-shader の SpiderSilk が担当）。
+/// core 指定時は、該当 channel で装着中の場合のみ LineRenderer を有効化する。
 /// </summary>
 [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
 [RequireComponent(typeof(LineRenderer))]
@@ -22,8 +22,7 @@ public class StickyLine : UdonSharpBehaviour
     [Tooltip("糸の長さ 1m あたりのたわみ(m)。SpiderSilk のマテリアルでだけ効き、0 で直線")]
     public float sagAmount = 0.06f;
 
-    // シェーダーが頂点を下げてたわませるので、直線上にも分割点が要る。
-    // たわみの形は長さに対する割合で決まり、長さが変わっても相似なので、点の数は長さによらない
+    // SpiderSilk が頂点を下げてたわませるため直線上にも分割点を配置（たわみ形状は長さに対し相似のため点数固定）
     private const int Points = 17;
 
     private LineRenderer lineRenderer;
@@ -38,7 +37,7 @@ public class StickyLine : UdonSharpBehaviour
 
     void Update()
     {
-        // core が無いときは表示の ON/OFF に触らない(アニメーションなどほかの仕組みで消している場合を壊さない)
+        // core 未指定時は他システム（アニメーション等）の表示制御を尊重し enabled に触れない
         if (core != null)
         {
             bool visible = core.IsAttachedOnChannel(channel);
