@@ -23,7 +23,7 @@
 ## 動作環境
 
 - Unity 6000.0.67f1
-- VRChat SDK - Worlds（UdonSharp）
+- VRChat SDK - Worlds 3.10.0 以上（UdonSharp）。ワールド向けパッケージのため、VCC / ALCOM ではアバター用プロジェクトには表示されません
 
 ## 収録スクリプト
 
