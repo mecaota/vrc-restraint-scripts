@@ -8,6 +8,8 @@
 
 `RestraintCore` の `Receivers` に登録するか、Core と同じ GameObject に配置してください。非アクティブ中にイベントを取りこぼしても、再有効化時と毎フレームの状態確認で追いつきます。
 
+Core と同じ GameObject またはその子オブジェクトに配置して固定位置へ拘束する場合は、Core の `Follow Position`（既定 `true`。あわせて `Follow Rotation` / `Follow Scale` も）を **OFF** にしてください。追従が ON のままだとアンカー自体が装着ボーンへ追従し、固定位置に留められません（また、`PlayerRestraintConstraint` は `BehaviourSyncMode.None` のため、SyncMethod 混在の警告を避ける場合は Core の子や別オブジェクトに配置して `Receivers` へ登録してください）。
+
 ## 設定項目
 
 ### コア

@@ -49,10 +49,10 @@ VRChat ワールド向けの拘束ギミック用 UdonSharp スクリプト集�
 
 ### 基本的な組み合わせ
 
-「触れたプレイヤーをその場に拘束する」ギミックは次の構成で作成できます。
+「触れたプレイヤーを指定した位置に拘束する」ギミックは次の構成で作成できます。
 
-1. 拘束の基準位置にしたいオブジェクトへ `RestraintCore` を追加します（GameObject は常時アクティブにします）。
-2. 同じオブジェクトまたは子オブジェクトに `PlayerRestraintConstraint` を追加します。`Core` には手順 1 の `RestraintCore` を指定してください（同一 GameObject や親にある場合は自動取得されます）。
+1. 拘束の基準位置にしたいオブジェクトへ `RestraintCore` を追加し、`Follow Position` を **OFF** にします（ハブ専用：`Follow Position` / `Follow Rotation` / `Follow Scale` をすべて OFF、GameObject は常時アクティブにします）。既定の `Follow Position = true` のままだと、Core と同居・子配置した拘束アンカー自体が装着ボーンへ追従してしまい、指定した固定位置にプレイヤーを留められません。
+2. 同じオブジェクトまたは子オブジェクトに `PlayerRestraintConstraint` を追加します（`RestraintCore` は `Manual`、`PlayerRestraintConstraint` は `None` のため、SyncMethod 混在の警告を避けたい場合は子オブジェクトに配置して `Core` の `Receivers` へ登録してください）。`Core` には手順 1 の `RestraintCore` を指定してください（同一 GameObject や親にある場合は自動取得されます）。なお、触れた現在地で拘束を始めたい場合は `Snap To Player On Attach` を ON にします。
 3. プレイヤーが触れる Trigger Collider 等を持つオブジェクトに `MovePositionByContact` を追加し、`Cores` に手順 1 の `RestraintCore` を指定します。
 4. プレイヤーが触れると、`MovePositionByContact` が最寄りボーンを検出して空いている `RestraintCore` へ装着します。装着状態が全クライアントへ同期され、`PlayerRestraintConstraint` がそのプレイヤーを拘束位置へ引き留めます。
 

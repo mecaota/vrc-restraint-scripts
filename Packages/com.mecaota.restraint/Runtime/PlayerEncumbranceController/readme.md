@@ -65,7 +65,9 @@ if (Controller() != null) controller.Release(this);
 ## リスポーン時の挙動
 
 ローカルプレイヤーがリスポーンすると、まとめ役は登録中の全 holder を外して元の値を復元し、`_Reset()` で `locked` と `amount` を `0` に戻します。
-一方、各インスタンスの速度倍率 `ratio` はリセットされません。リスポーンコールバックの発火順に依存しないよう、有効な各インスタンス（まとめ役・窓口とも）は次フレームに `_ReapplySpeed` で現在の倍率を再適用します。リスポーンで速度も戻したい場合は、送り手側から `ResetSpeed` や `Release` を呼んでください。
+
+- **スクリプトから直接 `Hold(holder, ...)` で登録した制限**: リスポーン時にまとめ役側で全 holder が解除されます。解除を維持するには呼び出し側がリスポーン後に再び `Hold` しないようにしてください（通常の解除には `Release(holder)` / `ReleaseAndRestore(holder)` を使います）。
+- **速度イベント（`SetSpeed` / `AddSpeed` / `SubtractSpeed`）による減速**: 各インスタンスの速度倍率 `ratio` はリスポーンでリセットされず、リスポーンコールバックの発火順に依存しないよう、有効な各インスタンス（まとめ役・窓口とも）が次フレームに `_ReapplySpeed` で現在の倍率を再適用します。そのため、リスポーン時に `Release(holder)` を呼ぶだけでは `ratio` が変わらず次フレームに同じ減速が再登録されます。リスポーンで減速も解除したい場合は、対象インスタンスの `Default Ratio` を `1` にしたうえで送り手側から `ResetSpeed` を呼び、倍率自体を戻してください（`Core` 連動で `Core` の `Detach On Respawn` が有効な場合は、解除通知により自動で `ResetSpeed` が呼ばれます）。
 
 ## 公開 API 一覧
 
