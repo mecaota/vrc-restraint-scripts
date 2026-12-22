@@ -9,5 +9,8 @@
   },
   "unity": "6000.0",
   "unityRelease": "67f1",
+  "vpmDependencies": {
+    "com.vrchat.worlds": ">=3.10.0"
+  },
   "license": "MIT-0"
 }
