@@ -4,6 +4,7 @@
 // Environment variables:
 //   GITHUB_REPOSITORY  owner/name of the repository (set automatically on GitHub Actions)
 //   GITHUB_TOKEN       token used for the GitHub API (optional, raises the rate limit)
+//   UPSTREAM_LISTING_URL  モノレポ(vrc-scripts)の index.json。そこで出した版もこの listing に載せる(任意)
 //   PACKAGE_NAME       VPM package id shown on the landing page, e.g. com.mecaota.restraint
 //   LISTING_URL        public URL of index.json (default: https://<owner>.github.io/<repo>/index.json)
 //   SITE_DIR           output directory relative to the repository root (default: _site)
@@ -22,6 +23,7 @@ const repo = requireEnv('GITHUB_REPOSITORY');
 const [owner, repoName] = repo.split('/');
 const packageName = process.env.PACKAGE_NAME || '';
 const listingUrl = process.env.LISTING_URL || `https://${owner}.github.io/${repoName}/index.json`;
+const upstreamListingUrl = process.env.UPSTREAM_LISTING_URL || '';
 const siteDir = path.resolve(root, process.env.SITE_DIR || '_site');
 const defaultBranch = process.env.DEFAULT_BRANCH || 'main';
 const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
@@ -42,7 +44,8 @@ async function main() {
   const releases = await fetchReleases();
   console.log(`Found ${releases.length} release(s)`);
 
-  const manifests = await collectManifests(releases);
+  // 同じ版が両方にあるときは後ろが勝つ。どちらの URL でも同じ zip になるよう、モノレポ側を後ろに置く
+  const manifests = [...await collectManifests(releases), ...await fetchUpstreamManifests()];
   if (manifests.length === 0) {
     console.warn('No package zip with a package.json was found in the releases.');
   }
@@ -93,6 +96,31 @@ async function fetchReleases() {
     }
   }
   return releases.filter((release) => !release.draft);
+}
+
+// モノレポの listing から、このパッケージと、その依存のうちモノレポにあるパッケージの全版を取る。
+// 取れないときは、載っていた版を消した listing を公開しないよう、ここで止める
+async function fetchUpstreamManifests() {
+  if (!upstreamListingUrl) {
+    return [];
+  }
+  const response = await fetch(upstreamListingUrl);
+  if (!response.ok) {
+    throw new Error(`Could not fetch ${upstreamListingUrl}: ${response.status} ${response.statusText}`);
+  }
+  const { packages } = await response.json();
+  if (!packages?.[packageName]) {
+    throw new Error(`${packageName} is not in ${upstreamListingUrl}`);
+  }
+  const names = new Set([packageName]);
+  for (const name of names) { // 走査中に足した名前も順に回る
+    for (const manifest of Object.values(packages[name].versions)) {
+      for (const dependency of Object.keys(manifest.vpmDependencies ?? {})) {
+        if (packages[dependency]) names.add(dependency);
+      }
+    }
+  }
+  return [...names].flatMap((name) => Object.values(packages[name].versions));
 }
 
 async function collectManifests(releases) {

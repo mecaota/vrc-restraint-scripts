@@ -1,5 +1,8 @@
 # Player Restraint Scripts
 
+> [!NOTE]
+> 開発は複数パッケージをまとめたモノレポ [vrc-scripts](https://github.com/mecaota/vrc-scripts) へ移行中です。1.0.0 になるまでは、このリポジトリと vrc-scripts の両方を更新します。VCC / ALCOM に登録済みの URL は、そのまま使えます。
+
 VRChat ワールド向けの拘束ギミック用 UdonSharp スクリプト集です。ボーンへの追従、プレイヤーの位置拘束、接触による装着、速度制限、糸の描画を組み合わせてギミックを作成できます。
 
 ## 導入方法
