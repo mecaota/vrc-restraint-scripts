@@ -11,10 +11,15 @@ name: Build Repo Listing
 # environment cannot deploy from), so run it manually with "Run workflow" on main.
 env:
   LISTING_URL: https://github.pito.run/vrc-restraint-scripts/index.json
+  # モノレポで出した版も、この URL に載せ続ける
+  UPSTREAM_LISTING_URL: https://github.pito.run/vrc-scripts/index.json
   SITE_DIR: _site
 
 on:
   workflow_dispatch:
+  # モノレポ側のリリースを1日1回取り込む(急ぐときは手で実行する)
+  schedule:
+    - cron: '23 18 * * *'
   push:
     branches: [main]
     paths:
