@@ -256,7 +256,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
     {
         if (syncAt >= 0f && Time.time >= syncAt) { syncAt = -1f; RequestSerialization(); }
         // VR のもがき判定のみ Update で計測（デスクトップは移動キー入力イベントで計測）
-        if (locked || !IsHub() || !Ready() || !local.IsUserInVR() || recoverAmount == 0) { tracking = false; return; }
+        if (locked || !IsHub() || !Ready() || !local.IsUserInVR()) { tracking = false; return; }
         Struggle();
     }
 
@@ -428,7 +428,7 @@ public class PlayerEncumbranceController : UdonSharpBehaviour
                     if (lastFast[h] != Vector3.zero && Vector3.Dot(dir, lastFast[h]) < -.3f && Time.time - lastStrokeAt[h] >= MinStrokeGap)
                     {
                         lastStrokeAt[h] = Time.time;
-                        _Add(-recoverAmount);
+                        if (recoverAmount != 0) _Add(-recoverAmount); // 0 でも振った時刻は残す
                     }
                     lastFast[h] = dir;
                 }
